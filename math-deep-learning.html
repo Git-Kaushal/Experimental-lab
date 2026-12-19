@@ -374,5 +374,83 @@ if(ui){[].forEach.call(ui.querySelectorAll('button'),function(b){if(b.textConten
  mk('Enter AR',function(){if(typeof scene.enterAR!=='function'||!navigator.xr){alert('AR needs Chrome on an ARCore phone over HTTPS.');return}try{scene.enterAR()}catch(e){alert('AR could not start: '+e.message)}})}
 })();
 </script>
+<script>
+/* ===== LivePraxEdge phone AR/VR add-on: split-screen VR, camera AR, AR/VR check ===== */
+(function(){
+function start(){
+var scene=document.querySelector('a-scene');if(!scene||!scene.renderer||!window.AFRAME){return setTimeout(start,300)}
+var T=AFRAME.THREE,RR=scene.renderer,cam=document.querySelector('[camera]');
+var gaze=cam&&[].filter.call(cam.children,function(e){return e.hasAttribute('cursor')})[0];
+var st=document.createElement('style');st.textContent=
+'#lpeT{position:fixed;left:50%;transform:translateX(-50%);top:calc(56px + env(safe-area-inset-top,0px));z-index:2147483000;max-width:90vw;padding:8px 14px;border-radius:12px;background:rgba(8,15,31,.95);color:#fef08a;border:1px solid #456184;font:13px/1.4 system-ui,sans-serif;display:none;text-align:center;white-space:normal}'+
+'#lpeX{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top,0px));z-index:2147483001;display:none;padding:8px 18px;border-radius:999px;border:1px solid #456184;background:#0b1730;color:#fff;font:600 14px system-ui,sans-serif}'+
+'#lpeC{position:fixed;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:2147482999;padding:7px 12px;border-radius:999px;border:1px solid #456184;background:rgba(11,23,48,.9);color:#e2e8f0;font:600 12px system-ui,sans-serif}'+
+'body.lpe-cb>*:not(a-scene):not(#lpeT):not(#lpeX){visibility:hidden!important}body.lpe-cb #lpeC{display:none}';
+document.head.appendChild(st);
+var tz=document.createElement('div');tz.id='lpeT';document.body.appendChild(tz);
+var xb=document.createElement('button');xb.id='lpeX';xb.textContent='\u2715 Exit';document.body.appendChild(xb);
+function say(m,bad,ms){tz.textContent=m;tz.style.color=bad?'#fca5a5':'#fef08a';tz.style.display='block';clearTimeout(say.t);say.t=setTimeout(function(){tz.style.display='none'},ms||7000)}
+function supp(m){return(window.isSecureContext&&navigator.xr&&navigator.xr.isSessionSupported)?navigator.xr.isSessionSupported(m).catch(function(){return false}):Promise.resolve(false)}
+function inFrame(){try{return window.self!==window.top}catch(e){return true}}
+var sens=false;addEventListener('deviceorientation',function h(e){if(e.alpha!==null||e.beta!==null){sens=true;removeEventListener('deviceorientation',h)}});
+function diag(){return Promise.all([supp('immersive-vr'),supp('immersive-ar')]).then(function(r){
+ return 'HTTPS page: '+(window.isSecureContext?'yes':'NO')+' \u00b7 Inside a frame: '+(inFrame()?'YES':'no')+' \u00b7 WebXR: '+(navigator.xr?'yes':'NO')+' \u00b7 VR headset mode: '+(r[0]?'yes':'no')+' \u00b7 AR mode: '+(r[1]?'yes':'no')+' \u00b7 Motion sensors: '+(sens?'yes':'NO')})}
+function fail(e){var m=(e&&((e.cause&&e.cause.message)||e.message))||String(e);diag().then(function(t){say('Could not start: '+m+' \u2014 '+t,1,12000)})}
+/* split-screen stereo */
+var cb=false,lookDrag=false,vid=null,hid=[],gazeWas=null;
+var oR=RR.render.bind(RR),sc2=new T.StereoCamera();
+RR.render=function(s,c){if(!cb||RR.xr.isPresenting)return oR(s,c);
+ var z=RR.getSize(new T.Vector2()),w=z.x/2,h=z.y,a0=c.aspect;if(Math.abs(a0-w/h)>1e-3){c.aspect=w/h;c.updateProjectionMatrix()}c.updateMatrixWorld(true);sc2.update(c);
+ RR.setScissorTest(true);RR.setViewport(0,0,w,h);RR.setScissor(0,0,w,h);oR(s,sc2.cameraL);
+ RR.setViewport(w,0,w,h);RR.setScissor(w,0,w,h);oR(s,sc2.cameraR);
+ RR.setScissorTest(false);RR.setViewport(0,0,z.x,z.y);if(c.aspect!==a0){c.aspect=a0;c.updateProjectionMatrix()}};
+function lc(){return cam&&cam.components['look-controls']}
+var px=null,py=null;
+function pd(e){if(!(cb&&lookDrag))return;px=e.clientX;py=e.clientY;e.stopImmediatePropagation()}
+function pm(e){if(!(cb&&lookDrag)||px===null)return;var l=lc();if(l){l.yawObject.rotation.y+=(e.clientX-px)*.006;l.pitchObject.rotation.x=Math.max(-1.4,Math.min(1.4,l.pitchObject.rotation.x+(e.clientY-py)*.006))}px=e.clientX;py=e.clientY;e.stopImmediatePropagation();e.preventDefault()}
+function pu(e){if(px!==null&&cb&&lookDrag)e.stopImmediatePropagation();px=null}
+['pointerdown','mousedown'].forEach(function(t){addEventListener(t,pd,true)});['pointermove','mousemove'].forEach(function(t){addEventListener(t,pm,true)});['pointerup','pointercancel','mouseup'].forEach(function(t){addEventListener(t,pu,true)});
+addEventListener('touchmove',function(e){if(cb&&lookDrag){e.stopImmediatePropagation();e.preventDefault()}},{capture:true,passive:false});
+function cardboard(){cb=true;document.body.classList.add('lpe-cb');xb.style.display='block';
+ if(gaze){gazeWas=gaze.getAttribute('visible');gaze.setAttribute('visible',true)}
+ var d=document.documentElement;try{(d.requestFullscreen||d.webkitRequestFullscreen).call(d)}catch(e){}
+ try{screen.orientation.lock('landscape').catch(function(){})}catch(e){}
+ window.dispatchEvent(new Event('resize'));
+ setTimeout(function(){lookDrag=!sens;say(sens?'Split-screen VR: put the phone in a headset and turn your head. Hold the ring on an item for a moment to select it. Tap Exit to leave.':'This page cannot read the phone\u2019s motion sensors (it needs the https link), so drag with your finger to look around. Hold the ring on an item to select it.',!sens,9000)},800)}
+/* camera pass-through AR */
+function camAR(){
+ if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){say('AR needs the https link. Open the hosted page in Chrome, not a downloaded file.',1);return}
+ navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false}).then(function(s){
+  vid=document.createElement('video');vid.setAttribute('playsinline','');vid.muted=true;vid.srcObject=s;
+  vid.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;z-index:0';document.body.insertBefore(vid,document.body.firstChild);vid.play();
+  hid=[];['#sky','#floor','#floor-ring','a-sky'].forEach(function(q){[].forEach.call(document.querySelectorAll(q),function(e){if(hid.indexOf(e)<0&&e.getAttribute('visible')!==false){hid.push(e);e.setAttribute('visible',false)}})});
+  scene.dataset.lpeBg=scene.object3D.background?'1':'';scene._lpeBg=scene.object3D.background;scene.object3D.background=null;RR.setClearColor(0x000000,0);
+  document.documentElement.style.background='transparent';document.body.style.background='transparent';
+  scene.style.position='fixed';scene.style.zIndex=1;scene.style.background='transparent';
+  xb.style.display='block';say('Camera AR: move your phone to look around the model. Tap Exit to leave.')}).catch(fail)}
+xb.onclick=function(){
+ if(vid){vid.srcObject.getTracks().forEach(function(t){t.stop()});vid.remove();vid=null;hid.forEach(function(e){e.setAttribute('visible',true)});hid=[];
+  if(scene._lpeBg)scene.object3D.background=scene._lpeBg;document.documentElement.style.background='';document.body.style.background='';scene.style.background='';scene.style.zIndex=''}
+ if(cb){var l=lc();if(l){l.yawObject.rotation.y=0;l.pitchObject.rotation.x=0}if(gaze)gaze.setAttribute('visible',gazeWas)}
+ cb=false;lookDrag=false;document.body.classList.remove('lpe-cb');xb.style.display='none';
+ try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}try{screen.orientation.unlock()}catch(e){}
+ window.dispatchEvent(new Event('resize'))};
+/* take over the page's Enter VR / Enter AR buttons */
+var bs=[].slice.call(document.querySelectorAll('button'));
+bs.forEach(function(b){var t=b.textContent.trim();
+ if(t==='Enter VR'){var o=b.onclick;b.onclick=function(ev){supp('immersive-vr').then(function(ok){if(!ok){cardboard();return}
+   Promise.resolve().then(function(){return scene.enterVR()}).catch(function(e){fail(e);cardboard()})})}}
+ if(t==='Enter AR'||t==='Place 3D model in AR'){var oa=b.onclick;b.onclick=function(ev){var self=this;supp('immersive-ar').then(function(ok){
+   if(ok&&oa){try{var r=oa.call(self,ev);if(r&&r.catch)r.catch(function(e){fail(e);camAR()})}catch(e){fail(e);camAR()}return}
+   if(ok){Promise.resolve().then(function(){return scene.enterAR()}).catch(function(e){fail(e);camAR()});return}
+   say(window.isSecureContext?'WebXR AR is not supported on this phone, so using camera AR.':'Not on the https link, so using camera AR.');camAR()})}}});
+var cbtn=document.createElement('button');cbtn.id='lpeC';cbtn.textContent='AR/VR check';document.body.appendChild(cbtn);
+cbtn.onclick=function(){diag().then(function(t){say(t,!(window.isSecureContext&&!inFrame()&&navigator.xr),15000)})};
+if(!window.isSecureContext)setTimeout(function(){say('Opened as a file: full AR/VR needs the hosted https link in Chrome. Split-screen VR and camera AR still work where allowed.',1)},1500);
+}
+if(document.readyState==='complete')setTimeout(start,500);else addEventListener('load',function(){setTimeout(start,500)});
+})();
+
+</script>
 </body>
 </html>
